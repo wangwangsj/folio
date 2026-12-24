@@ -18,12 +18,12 @@ async function download(path,kind){
   if(!blocked)blocked=new Promise(r=>resumeGallery=r);
   playing++;
   for(const stop of gallery)stop.abort();
-  try{return await transfer(path,null,true)}
+  try{return await transfer(path,null,kind==='detail')}
   finally{
    if(!--playing)timer=setTimeout(()=>{blocked=null;resumeGallery()},2400)
   }
  }
- if(kind!=='gallery')return transfer(path);
+ if(kind!=='gallery')return transfer(path,null,kind==='hero');
  for(;;){
   while(blocked)await blocked;
   const stop=new AbortController();gallery.add(stop);
@@ -32,12 +32,12 @@ async function download(path,kind){
   finally{gallery.delete(stop)}
  }
 }
-async function transfer(path,pause,game=false){
+async function transfer(path,pause,urgent=false){
  const media=/^p\/[a-f0-9]{32}\.bin$/.test(path);
  const mirror=media&&root==='https://wangwangsj.github.io/folio/';
  const get=async(url,signal,retry,progress)=>{
   const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',
-   cache:media?(retry?'reload':'force-cache'):'no-cache',signal});
+   priority:urgent?'high':pause?'low':'auto',cache:media?(retry?'reload':'force-cache'):'no-cache',signal});
   if(!res.ok)throw Error('HTTP '+res.status);
   let b;
   if(res.body){
@@ -58,14 +58,14 @@ async function transfer(path,pause,game=false){
  };
  for(let i=0;i<2;i++){
   const ctrl=new AbortController();
-  let timeout,delay,received=false;
+  let timeout,delay,lastByte=0;
   const abort=()=>ctrl.abort();
   const progress=()=>{clearTimeout(timeout);timeout=setTimeout(abort,media?55000:18000)};
   if(pause?.aborted)throw new Error('Paused');
   pause?.addEventListener('abort',abort);
   try{
    progress();
-   const main=get(root+path,ctrl.signal,i,()=>{received=true;progress()});
+   const main=get(root+path,ctrl.signal,i,()=>{lastByte=performance.now();progress()});
    if(!mirror)return await main;
    const fallback=new Promise((resolve,reject)=>{
     let started=false;
@@ -74,9 +74,15 @@ async function transfer(path,pause,game=false){
      started=true;
      get('https://raw.githubusercontent.com/wangwangsj/folio/main/'+path,ctrl.signal,i,progress).then(resolve,reject)
     };
-    // A healthy transfer should not compete with its own duplicate.
-    const check=()=>{if(!received)return run();received=false;delay=setTimeout(check,2300)};
-    delay=setTimeout(check,2300);
+    // Hedge a stalled transfer, not a slow but healthy one. Use the last
+    // actual byte rather than waiting for a second empty polling interval.
+    const idle=urgent?1450:2300;
+    const check=()=>{
+     const remaining=lastByte?idle-(performance.now()-lastByte):0;
+     if(remaining<=0)return run();
+     delay=setTimeout(check,Math.ceil(remaining));
+    };
+    delay=setTimeout(check,urgent?1650:2300);
     main.catch(run);
     ctrl.signal.addEventListener('abort',()=>reject(Error('Cancelled')),{once:true});
    });
@@ -179,7 +185,7 @@ async function serve(req){
  }
  // Pause poster/preview transfers while a film chosen in a case is downloading.
  const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
- const kind=name==='site/media/ink-hero-web.mp4'?'hero':name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ const kind=!detail&&name.startsWith('site/')&&name.endsWith('.mp4')?'hero':name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){
