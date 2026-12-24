@@ -87,7 +87,15 @@ async function transfer(path,pause,game=false){
 }
 const validOwner=c=>c&&c.frameType==='top-level'&&[root,root+'index.html'].includes(c.url.split(/[?#]/)[0]);
 self.onmessage=e=>{
- if(!validOwner(e.source)||!e.data?.key)return;
+ if(!validOwner(e.source))return;
+ // De-duplicate early work against the first range read. Never open a session
+ // until the full encrypted manifest has passed authentication.
+ if(e.data?.hintKey&&Array.isArray(e.data.prime)){
+  const names=e.data.prime.slice(0,3).filter(n=>/^[a-f0-9]{32}\.bin$/.test(n));
+  e.waitUntil(Promise.allSettled(names.map(n=>chunk(e.data.hintKey,n,'detail'))));
+  return
+ }
+ if(!e.data?.key)return;
  const {key,id}=e.data, port=e.ports[0];
  e.waitUntil((async()=>{
   try{
