@@ -13,7 +13,7 @@ async function decrypt(key,b){
 let playing=0, resumeGallery, timer, blocked;
 const gallery=new Set();
 async function download(path,kind){
- if(kind==='game'){
+ if(kind==='game'||kind==='detail'){
   clearTimeout(timer);
   if(!blocked)blocked=new Promise(r=>resumeGallery=r);
   playing++;
@@ -155,7 +155,9 @@ async function serve(req){
   if(pos<=b&&pos+L>a)todo.push([n,offset+Math.max(0,a-pos),offset+Math.min(L,b+1-pos)]);
   pos+=L;
  }
- const kind=name.startsWith('play/')?'game':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ // Pause poster/preview transfers while a film chosen in a case is downloading.
+ const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
+ const kind=name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){
