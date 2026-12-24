@@ -9,7 +9,7 @@ async function decrypt(key,b){
 async function download(path){
  for(let i=0;i<3;i++){
   try{
-   const r=await fetch(root+path,{cache:path.startsWith('p/')?'force-cache':'no-cache',signal:AbortSignal.timeout(30000)});
+   const r=await fetch(root+path,{cache:path.startsWith('p/')?'force-cache':'no-cache',signal:AbortSignal.timeout(75000)});
    if(!r.ok)throw Error('HTTP '+r.status);
    return await r.arrayBuffer()
   }catch(e){if(i===2)throw e}
@@ -82,8 +82,9 @@ async function serve(req){
   async pull(controller){
    if(i===todo.length){controller.close();return}
    const [n,s,t]=todo[i++];
+   const fetching=chunk(session.key,n);
    if(i<todo.length)chunk(session.key,todo[i][0]).catch(()=>{});
-   const bytes=await chunk(session.key,n);
+   const bytes=await fetching;
    if(!ended)controller.enqueue(bytes.subarray(s,t));
   },cancel(){ended=true}
  });
