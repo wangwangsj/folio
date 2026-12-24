@@ -110,7 +110,7 @@ self.onmessage=e=>{
     const boot=files['site/index.html'][2][0][0];
     cache.set(boot,await unpack(key,e.data.shell.buffer));
    }
-   sessions.set(id,{files,key,owner:e.source.id});
+   sessions.set(id,{files,key,owner:e.source.id,id,allowIdle:e.data.warm===true});
    const preview=files['site/media/ink-hero-web.mp4']?.[2];
    if(preview&&e.data.warm!==false){
     for(const [n] of preview.slice(0,3))chunk(key,n,'detail').catch(()=>{});
@@ -161,6 +161,25 @@ async function chunk(key,n,kind){
  inflight.set(n,work);
  try{return await work}finally{inflight.delete(n)}
 }
+// Use spare bandwidth only after the entire opening reel has arrived.
+async function cueNext(session){
+ const network=self.navigator.connection;
+ if(!session.allowIdle||session.cued||network?.saveData||/2g|3g/.test(network?.effectiveType))return;
+ session.cued=true;
+ const names=['show-zombie','show-rhythm'];
+ const groups=names.map((name,i)=>session.files['site/media/'+name+'.mp4']?.[2].slice(0,i?3:5)||[]);
+ // Alternating chunks limits speculative transfers to one at a time and 12 MiB total.
+ let budget=12*1024*1024;
+ for(let i=0;i<5;i++)for(const parts of groups){
+  if(!parts[i])continue;
+  const [n,,size]=parts[i];
+  if(size>budget||session.busy||playing||sessions.get(session.id)!==session)return;
+  const owner=await clients.get(session.owner);
+  if(!owner||owner.visibilityState==='hidden')return;
+  budget-=size;
+  await chunk(session.key,n,'gallery')
+ }
+}
 async function serve(req){
  const path=decodeURIComponent(req.url.slice(root.length+2).split(/[?#]/)[0]), k=path.indexOf('/');
  const session=await authorize(path.slice(0,k));
@@ -186,10 +205,16 @@ async function serve(req){
  // Pause poster/preview transfers while a film chosen in a case is downloading.
  const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
  const kind=!detail&&name.startsWith('site/')&&name.endsWith('.mp4')?'hero':name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ const opening=name==='site/media/ink-hero-web.mp4';
+ if(!opening&&(kind==='hero'||kind==='game'||kind==='detail'))session.busy=true;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){
-   if(i===todo.length){controller.close();return}
+   if(i===todo.length){
+    controller.close();
+    if(opening&&a===0&&b===len-1&&!ended)cueNext(session).catch(()=>{});
+    return
+   }
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n,kind);
    if(name==='site/media/ink-hero-web.mp4'&&i+1<todo.length)
