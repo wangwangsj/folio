@@ -92,7 +92,7 @@ self.onmessage=e=>{
    const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,e.data.manifest?.buffer||await download('index.bin')))));
    sessions.set(id,{files,key,owner:e.source.id});
    const intro=files['site/media/ink-hero-web.mp4']?.[2]?.[0]?.[0];
-   if(intro)chunk(key,intro,'gallery').catch(()=>{});
+
    pending.get(id)?.();port?.postMessage('ok');
    for(const [sid,s] of sessions)if(!await clients.get(s.owner))sessions.delete(sid);
   }catch(err){port?.postMessage(err.name==='OperationError'?'invalid':'error')}
@@ -166,7 +166,10 @@ async function serve(req){
    if(i===todo.length){controller.close();return}
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n,kind);
-   if(i<todo.length && i>1)chunk(session.key,todo[i][0],kind).catch(()=>{});
+   if(i===1 && name==='site/media/ink-hero-web.mp4'){
+    for(const [next] of todo.slice(1,4))chunk(session.key,next,kind).catch(()=>{});
+   }
+   if(i<todo.length)chunk(session.key,todo[i][0],kind).catch(()=>{});
    let bytes;
    try{bytes=await fetching}
    catch(error){
