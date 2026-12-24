@@ -111,17 +111,27 @@ async function authorize(id){
  if(s&&validOwner(await clients.get(s.owner)))return s;
  sessions.delete(id);
 }
+const inflight=new Map(), line=[];
+let runningGames=0;
+async function limitedGame(load){
+ if(runningGames>=6)await new Promise(r=>line.push(r));else runningGames++;
+ try{return await load()}
+ finally{if(line.length)line.shift()();else runningGames--}
+}
 async function chunk(key,n,kind){
- let p=cache.get(n);
- if(!p){
-  p=(async()=>{
-   const plain=await decrypt(key,await download('p/'+n,kind));
-   return new Uint8Array(new Uint8Array(plain)[0]===90?await inflate(plain.slice(1)):plain.slice(1))
-  })();
-  cache.set(n,p);p.catch(()=>cache.delete(n));
+ const hit=cache.get(n);
+ if(hit){cache.delete(n);cache.set(n,hit);return hit}
+ if(inflight.has(n))return inflight.get(n);
+ const work=(async()=>{
+  const load=()=>download('p/'+n,kind);
+  const plain=await decrypt(key,await (kind==='game'?limitedGame(load):load()));
+  const result=new Uint8Array(new Uint8Array(plain)[0]===90?await inflate(plain.slice(1)):plain.slice(1));
+  cache.set(n,result);
   if(cache.size>24)cache.delete(cache.keys().next().value);
- }else{cache.delete(n);cache.set(n,p)}
- return p
+  return result
+ })();
+ inflight.set(n,work);
+ try{return await work}finally{inflight.delete(n)}
 }
 async function serve(req){
  const path=decodeURIComponent(req.url.slice(root.length+2).split(/[?#]/)[0]), k=path.indexOf('/');
@@ -153,7 +163,15 @@ async function serve(req){
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n,kind);
    if(i<todo.length && i>1)chunk(session.key,todo[i][0],kind).catch(()=>{});
-   const bytes=await fetching;
+   let bytes;
+   try{bytes=await fetching}
+   catch(error){
+    if(kind==='game'&&!ended){
+     const owner=await clients.get(session.owner);
+     owner?.postMessage({failedGame:name.split('/')[1]});
+    }
+    throw error
+   }
    if(!ended)controller.enqueue(bytes.subarray(s,t));
   },cancel(){ended=true}
  });

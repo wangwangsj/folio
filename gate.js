@@ -100,18 +100,31 @@ fallback=slow;
  site.onload=reveal;
  site.src=prefix+'site/index.html'+target;
  const tips={ink:'墨刃·无相　/　WASD 移动 · 鼠标左键攻击',rhythm:'墨侠　/　Enter 开始 · F / J 击拍',zombie:'行尸余生　/　WASD 移动 · 长按 Esc 跳过开场'};
- addEventListener('message',e=>{
-  const g=e.data?.playGame;
-  if(e.source!==site.contentWindow||e.origin!==location.origin||!Object.hasOwn(tips,g))return;
+ let launched=null;
+ const retryGame=document.createElement('button');
+ retryGame.id='retryGame';retryGame.textContent='重试加载';retryGame.hidden=true;
+ $('#tip').after(retryGame);
+ const startGame=g=>{
+  launched=g;retryGame.hidden=true;
   site.hidden=true;site.contentDocument.querySelectorAll('video').forEach(v=>v.pause());
   pane.hidden=false;$('#tip').textContent=tips[g];
   game.onload=()=>{if(!pane.hidden)game.focus()};
   game.contentWindow.location.replace(new URL(prefix+'play/'+g+'/index.html'+(g==='zombie'?'?quality=low':''),location.href).href);
+ };
+ retryGame.onclick=()=>{if(launched)startGame(launched)};
+ sw.addEventListener('message',e=>{
+  if(e.data?.failedGame!==launched||!launched||pane.hidden)return;
+  $('#tip').textContent='游戏资源加载中断';retryGame.hidden=false;
+ });
+ addEventListener('message',e=>{
+  const g=e.data?.playGame;
+  if(e.source!==site.contentWindow||e.origin!==location.origin||!Object.hasOwn(tips,g))return;
+  startGame(g);
  });
  $('#wide').onclick=()=>pane.requestFullscreen?.();
  $('#back').onclick=()=>{
   if(document.fullscreenElement)document.exitFullscreen();
-  pane.hidden=true;game.contentWindow.location.replace('about:blank');site.hidden=false;site.focus();
+  launched=null;retryGame.hidden=true;pane.hidden=true;game.contentWindow.location.replace('about:blank');site.hidden=false;site.focus();
  };
 }catch{if(fallback)fallback();else fail('浏览器未能读取邀请，请在系统浏览器中重新打开。')}
 })();
