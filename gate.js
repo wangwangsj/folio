@@ -23,12 +23,22 @@ try{
  if(status==='invalid')return fail('邀请链接无效，请重新点击简历中的作品链接。');
  if(status!=='ok')throw Error();
  const target=state.go==='v28'?'#work/v28':state.go==='games'?'#games':'';
- site.onload=()=>{
+ // Reveal the interactive page without waiting for unrelated images or video buffers.
+ let shown=false;
+ const reveal=()=>{
+  clearInterval(ready);
+  if(shown)return;
+  shown=true;
   if(!site.contentDocument?.querySelector('.hero, #games'))return fail('暂时无法加载作品，请重试。');
   site.hidden=false;
   document.body.className='';
   if(target==='#games')site.contentDocument.querySelector('#games').scrollIntoView({behavior:'instant'});
  };
+ const ready=setInterval(()=>{
+  const doc=site.contentDocument;
+  if(doc?.readyState!=='loading'&&doc?.querySelector('#games-grid article'))reveal();
+ },80);
+ site.onload=reveal;
  site.src=prefix+'site/index.html'+target;
  const tips={ink:'墨刃·无相　/　WASD 移动 · 鼠标左键攻击',rhythm:'墨侠　/　Enter 开始 · F / J 击拍',zombie:'行尸余生　/　WASD 移动 · 长按 Esc 跳过开场'};
  addEventListener('message',e=>{
