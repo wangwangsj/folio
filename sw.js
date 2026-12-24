@@ -6,13 +6,44 @@ async function decrypt(key,b){
  const iv=new Uint8Array(b,0,12);
  return crypto.subtle.decrypt({name:'AES-GCM',iv},key,new Uint8Array(b,12));
 }
+// The invite, manifest and all decrypted responses stay on the original origin.
+// A delayed mirror request only carries a content-addressed encrypted blob.
 async function download(path){
- for(let i=0;i<3;i++){
+ const media=/^p\/[a-f0-9]{32}\.bin$/.test(path);
+ const mirror=media&&root==='https://wangwangsj.github.io/folio/';
+ const get=async(url,signal,retry)=>{
+  const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',
+   cache:media?(retry?'reload':'force-cache'):'no-cache',signal});
+  if(!res.ok)throw Error('HTTP '+res.status);
+  const b=await res.arrayBuffer();
+  if(media){
+   const h=new Uint8Array(await crypto.subtle.digest('SHA-256',b),0,16);
+   const name=Array.from(h,x=>x.toString(16).padStart(2,'0')).join('');
+   if(path!=='p/'+name+'.bin')throw Error('Incomplete download')
+  }
+  return b;
+ };
+ for(let i=0;i<2;i++){
+  const ctrl=new AbortController();
+  let timeout,delay;
   try{
-   const r=await fetch(root+path,{cache:path.startsWith('p/')?'force-cache':'no-cache',signal:AbortSignal.timeout(75000)});
-   if(!r.ok)throw Error('HTTP '+r.status);
-   return await r.arrayBuffer()
-  }catch(e){if(i===2)throw e}
+   timeout=setTimeout(()=>ctrl.abort(),media?55000:18000);
+   const main=get(root+path,ctrl.signal,i);
+   if(!mirror)return await main;
+   const fallback=new Promise((resolve,reject)=>{
+    let started=false;
+    const run=()=>{
+     if(started||ctrl.signal.aborted)return;
+     started=true;
+     get('https://raw.githubusercontent.com/wangwangsj/folio/main/'+path,ctrl.signal,i).then(resolve,reject)
+    };
+    delay=setTimeout(run,2300);
+    main.catch(run);
+    ctrl.signal.addEventListener('abort',()=>reject(Error('Cancelled')),{once:true});
+   });
+   return await Promise.any([main,fallback])
+  }catch(e){if(i)throw e}
+  finally{clearTimeout(delay);clearTimeout(timeout);ctrl.abort()}
  }
 }
 const validOwner=c=>c&&c.frameType==='top-level'&&[root,root+'index.html'].includes(c.url.split(/[?#]/)[0]);
