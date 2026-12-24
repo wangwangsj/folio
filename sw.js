@@ -40,7 +40,7 @@ async function transfer(path,pause,game=false){
    cache:media?(retry?'reload':'force-cache'):'no-cache',signal});
   if(!res.ok)throw Error('HTTP '+res.status);
   let b;
-  if(game&&res.body){
+  if(res.body){
    // Do not discard a large, still-progressing bundle on slow connections.
    const reader=res.body.getReader(), parts=[];
    for(;;){
@@ -91,6 +91,8 @@ self.onmessage=e=>{
   try{
    const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,e.data.manifest?.buffer||await download('index.bin')))));
    sessions.set(id,{files,key,owner:e.source.id});
+   const intro=files['site/media/ink-hero-web.mp4']?.[2]?.[0]?.[0];
+   if(intro)chunk(key,intro,'gallery').catch(()=>{});
    pending.get(id)?.();port?.postMessage('ok');
    for(const [sid,s] of sessions)if(!await clients.get(s.owner))sessions.delete(sid);
   }catch(err){port?.postMessage(err.name==='OperationError'?'invalid':'error')}
