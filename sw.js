@@ -8,14 +8,47 @@ async function decrypt(key,b){
 }
 // The invite, manifest and all decrypted responses stay on the original origin.
 // A delayed mirror request only carries a content-addressed encrypted blob.
-async function download(path){
+// Yield pending gallery media while the user is loading a game.
+// Resume automatically after the last game transfer (including on back).
+let playing=0, resumeGallery, timer, blocked;
+const gallery=new Set();
+async function download(path,kind){
+ if(kind==='game'){
+  clearTimeout(timer);
+  if(!blocked)blocked=new Promise(r=>resumeGallery=r);
+  playing++;
+  for(const stop of gallery)stop.abort();
+  try{return await transfer(path,null,true)}
+  finally{
+   if(!--playing)timer=setTimeout(()=>{blocked=null;resumeGallery()},2400)
+  }
+ }
+ if(kind!=='gallery')return transfer(path);
+ for(;;){
+  while(blocked)await blocked;
+  const stop=new AbortController();gallery.add(stop);
+  try{return await transfer(path,stop.signal)}
+  catch(err){if(!stop.signal.aborted)throw err}
+  finally{gallery.delete(stop)}
+ }
+}
+async function transfer(path,pause,game=false){
  const media=/^p\/[a-f0-9]{32}\.bin$/.test(path);
  const mirror=media&&root==='https://wangwangsj.github.io/folio/';
- const get=async(url,signal,retry)=>{
+ const get=async(url,signal,retry,progress)=>{
   const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',
    cache:media?(retry?'reload':'force-cache'):'no-cache',signal});
   if(!res.ok)throw Error('HTTP '+res.status);
-  const b=await res.arrayBuffer();
+  let b;
+  if(game&&res.body){
+   // Do not discard a large, still-progressing bundle on slow connections.
+   const reader=res.body.getReader(), parts=[];
+   for(;;){
+    const {done,value}=await reader.read();if(done)break;
+    parts.push(value);progress()
+   }
+   b=await new Blob(parts).arrayBuffer()
+  }else b=await res.arrayBuffer();
   if(media){
    const h=new Uint8Array(await crypto.subtle.digest('SHA-256',b),0,16);
    const name=Array.from(h,x=>x.toString(16).padStart(2,'0')).join('');
@@ -26,24 +59,28 @@ async function download(path){
  for(let i=0;i<2;i++){
   const ctrl=new AbortController();
   let timeout,delay;
+  const abort=()=>ctrl.abort();
+  const progress=()=>{clearTimeout(timeout);timeout=setTimeout(abort,media?55000:18000)};
+  if(pause?.aborted)throw new Error('Paused');
+  pause?.addEventListener('abort',abort);
   try{
-   timeout=setTimeout(()=>ctrl.abort(),media?55000:18000);
-   const main=get(root+path,ctrl.signal,i);
+   progress();
+   const main=get(root+path,ctrl.signal,i,progress);
    if(!mirror)return await main;
    const fallback=new Promise((resolve,reject)=>{
     let started=false;
     const run=()=>{
      if(started||ctrl.signal.aborted)return;
      started=true;
-     get('https://raw.githubusercontent.com/wangwangsj/folio/main/'+path,ctrl.signal,i).then(resolve,reject)
+     get('https://raw.githubusercontent.com/wangwangsj/folio/main/'+path,ctrl.signal,i,progress).then(resolve,reject)
     };
     delay=setTimeout(run,2300);
     main.catch(run);
     ctrl.signal.addEventListener('abort',()=>reject(Error('Cancelled')),{once:true});
    });
    return await Promise.any([main,fallback])
-  }catch(e){if(i)throw e}
-  finally{clearTimeout(delay);clearTimeout(timeout);ctrl.abort()}
+  }catch(e){if(i||pause?.aborted)throw e}
+  finally{pause?.removeEventListener('abort',abort);clearTimeout(delay);clearTimeout(timeout);ctrl.abort()}
  }
 }
 const validOwner=c=>c&&c.frameType==='top-level'&&[root,root+'index.html'].includes(c.url.split(/[?#]/)[0]);
@@ -74,11 +111,11 @@ async function authorize(id){
  if(s&&validOwner(await clients.get(s.owner)))return s;
  sessions.delete(id);
 }
-async function chunk(key,n){
+async function chunk(key,n,kind){
  let p=cache.get(n);
  if(!p){
   p=(async()=>{
-   const plain=await decrypt(key,await download('p/'+n));
+   const plain=await decrypt(key,await download('p/'+n,kind));
    return new Uint8Array(new Uint8Array(plain)[0]===90?await inflate(plain.slice(1)):plain.slice(1))
   })();
   cache.set(n,p);p.catch(()=>cache.delete(n));
@@ -108,13 +145,14 @@ async function serve(req){
   if(pos<=b&&pos+L>a)todo.push([n,offset+Math.max(0,a-pos),offset+Math.min(L,b+1-pos)]);
   pos+=L;
  }
+ const kind=name.startsWith('play/')?'game':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){
    if(i===todo.length){controller.close();return}
    const [n,s,t]=todo[i++];
-   const fetching=chunk(session.key,n);
-   if(i<todo.length && i>1)chunk(session.key,todo[i][0]).catch(()=>{});
+   const fetching=chunk(session.key,n,kind);
+   if(i<todo.length && i>1)chunk(session.key,todo[i][0],kind).catch(()=>{});
    const bytes=await fetching;
    if(!ended)controller.enqueue(bytes.subarray(s,t));
   },cancel(){ended=true}
