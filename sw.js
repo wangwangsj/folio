@@ -91,7 +91,10 @@ self.onmessage=e=>{
   try{
    const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,e.data.manifest?.buffer||await download('index.bin')))));
    sessions.set(id,{files,key,owner:e.source.id});
-   const intro=files['site/media/ink-hero-web.mp4']?.[2]?.[0]?.[0];
+   const preview=files['site/media/ink-hero-web.mp4']?.[2];
+   if(preview&&e.data.warm!==false){
+    for(const [n] of preview.slice(0,3))chunk(key,n,'detail').catch(()=>{});
+   }
 
    pending.get(id)?.();port?.postMessage('ok');
    for(const [sid,s] of sessions)if(!await clients.get(s.owner))sessions.delete(sid);
@@ -159,16 +162,15 @@ async function serve(req){
  }
  // Pause poster/preview transfers while a film chosen in a case is downloading.
  const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
- const kind=name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ const kind=name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){
    if(i===todo.length){controller.close();return}
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n,kind);
-   if(i===1 && name==='site/media/ink-hero-web.mp4'){
-    for(const [next] of todo.slice(1,4))chunk(session.key,next,kind).catch(()=>{});
-   }
+   if(name==='site/media/ink-hero-web.mp4'&&i+1<todo.length)
+    chunk(session.key,todo[i+1][0],kind).catch(()=>{});
    if(i<todo.length)chunk(session.key,todo[i][0],kind).catch(()=>{});
    let bytes;
    try{bytes=await fetching}
