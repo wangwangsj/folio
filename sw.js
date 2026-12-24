@@ -58,14 +58,14 @@ async function transfer(path,pause,game=false){
  };
  for(let i=0;i<2;i++){
   const ctrl=new AbortController();
-  let timeout,delay;
+  let timeout,delay,received=false;
   const abort=()=>ctrl.abort();
   const progress=()=>{clearTimeout(timeout);timeout=setTimeout(abort,media?55000:18000)};
   if(pause?.aborted)throw new Error('Paused');
   pause?.addEventListener('abort',abort);
   try{
    progress();
-   const main=get(root+path,ctrl.signal,i,progress);
+   const main=get(root+path,ctrl.signal,i,()=>{received=true;progress()});
    if(!mirror)return await main;
    const fallback=new Promise((resolve,reject)=>{
     let started=false;
@@ -74,7 +74,9 @@ async function transfer(path,pause,game=false){
      started=true;
      get('https://raw.githubusercontent.com/wangwangsj/folio/main/'+path,ctrl.signal,i,progress).then(resolve,reject)
     };
-    delay=setTimeout(run,2300);
+    // A healthy transfer should not compete with its own duplicate.
+    const check=()=>{if(!received)return run();received=false;delay=setTimeout(check,2300)};
+    delay=setTimeout(check,2300);
     main.catch(run);
     ctrl.signal.addEventListener('abort',()=>reject(Error('Cancelled')),{once:true});
    });
@@ -90,6 +92,10 @@ self.onmessage=e=>{
  e.waitUntil((async()=>{
   try{
    const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,e.data.manifest?.buffer||await download('index.bin')))));
+   if(e.data.shell){
+    const boot=files['site/index.html'][2][0][0];
+    cache.set(boot,await unpack(key,e.data.shell.buffer));
+   }
    sessions.set(id,{files,key,owner:e.source.id});
    const preview=files['site/media/ink-hero-web.mp4']?.[2];
    if(preview&&e.data.warm!==false){
@@ -123,14 +129,17 @@ async function limitedGame(load){
  try{return await load()}
  finally{if(line.length)line.shift()();else runningGames--}
 }
+async function unpack(key,data){
+ const plain=await decrypt(key,data);
+ return new Uint8Array(new Uint8Array(plain)[0]===90?await inflate(plain.slice(1)):plain.slice(1))
+}
 async function chunk(key,n,kind){
  const hit=cache.get(n);
  if(hit){cache.delete(n);cache.set(n,hit);return hit}
  if(inflight.has(n))return inflight.get(n);
  const work=(async()=>{
   const load=()=>download('p/'+n,kind);
-  const plain=await decrypt(key,await (kind==='game'?limitedGame(load):load()));
-  const result=new Uint8Array(new Uint8Array(plain)[0]===90?await inflate(plain.slice(1)):plain.slice(1));
+  const result=await unpack(key,await (kind==='game'?limitedGame(load):load()));
   cache.set(n,result);
   if(cache.size>24)cache.delete(cache.keys().next().value);
   return result
@@ -162,7 +171,7 @@ async function serve(req){
  }
  // Pause poster/preview transfers while a film chosen in a case is downloading.
  const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
- const kind=name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ const kind=name==='site/media/ink-hero-web.mp4'?'hero':name==='site/media/ink-hero-web.webp'?null:name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  let i=0,ended=false;
  const body=req.method==='HEAD'?null:new ReadableStream({
   async pull(controller){

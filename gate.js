@@ -70,12 +70,12 @@ const handoff=()=>{if(interacting&&!quick.hidden){full.hidden=false;info.textCon
 if(!navigator.serviceWorker||!window.DecompressionStream)return slow();
 fallback=slow;
  const sw=navigator.serviceWorker;
- await sw.register('./sw.js');
+ if(!await window.installing)await sw.register('./sw.js');
  const reg=await sw.ready;
  const send=()=>new Promise(resolve=>{
   const ch=new MessageChannel();const timer=setTimeout(()=>resolve('error'),45000);
   ch.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data)};
-  reg.active.postMessage({id,key,manifest},[ch.port2]);
+  reg.active.postMessage({id,key,manifest,shell:decode('shell'),warm:!state.go&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&!navigator.connection?.saveData},[ch.port2]);
  });
  sw.onmessage=e=>{if(e.data?.restore===id)send()};
  const status=await send();
