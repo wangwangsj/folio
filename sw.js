@@ -83,7 +83,7 @@ async function serve(req){
    if(i===todo.length){controller.close();return}
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n);
-   if(i<todo.length)chunk(session.key,todo[i][0]).catch(()=>{});
+   if(i<todo.length && i>1)chunk(session.key,todo[i][0]).catch(()=>{});
    const bytes=await fetching;
    if(!ended)controller.enqueue(bytes.subarray(s,t));
   },cancel(){ended=true}
