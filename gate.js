@@ -6,17 +6,76 @@ history.replaceState(state,'',location.pathname);
 const id=crypto.randomUUID(),prefix='v/'+id+'/';
 const fail=(m)=>{document.body.className='';msg.textContent=m;$('#retry').hidden=false};
 document.body.className='busy';msg.textContent='正在打开作品集…';
-if(!navigator.serviceWorker||!window.DecompressionStream)return fail('请用新版 Chrome、Edge 或 Safari 打开简历中的链接。');
+let fallback;
 try{
  if(!/^[a-zA-Z0-9_-]{43}$/.test(state.k))return fail('链接不完整，请重新点击简历中的作品链接。');
  const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(state.k.replaceAll('-','+').replaceAll('_','/')+'='),s=>s.charCodeAt(0)),'AES-GCM',false,['decrypt']);
+const decode=id=>Uint8Array.from(atob($('#'+id).textContent.trim()),x=>x.charCodeAt(0));
+const unseal=async b=>new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12)));
+const quick=$('#quick'),info=$('#qinfo'),full=$('#full'),manifest=decode('manifest');
+let interacting=false,done=false;
+let cards;
+try{cards=JSON.parse(new TextDecoder().decode(await unseal(decode('cards'))))}
+catch{return fail('邀请链接无效，请重新点击简历中的作品链接。')}
+const make=(tag,text)=>{let el=document.createElement(tag);if(text)el.textContent=text;return el};
+const videoBytes=async n=>{
+ const urls=[new URL('p/'+n,location.href).href];
+ if(location.hostname==='wangwangsj.github.io')urls.push('https://raw.githubusercontent.com/wangwangsj/folio/main/p/'+n);
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
+ try{
+ const buf=await Promise.any(urls.map(async(url,i)=>{
+  if(i)await new Promise(r=>setTimeout(r,1750));
+  const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'force-cache',signal:ctrl.signal});
+  if(!r.ok)throw Error();
+  return unseal(new Uint8Array(await r.arrayBuffer()))
+ }));
+ return buf[0]===90?new Uint8Array(await new Response(new Blob([buf.slice(1)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()):buf.slice(1)
+ }finally{ctrl.abort();clearTimeout(timer)}
+};
+for(const card of cards){
+ const item=make('article'),btn=make('button'),pic=make('img'),out=make('output');
+ pic.src='data:image/webp;base64,'+card.picture;pic.alt=card.title;btn.append(pic);
+ item.append(btn,make('h3',card.title),make('p',card.source),out);
+ if(card.bv&&/^BV\w+$/.test(card.bv)){
+  const a=make('a','　B 站原片 ↗');a.href='https://www.bilibili.com/video/'+card.bv+'/';a.rel='noreferrer';a.target='_blank';item.append(a)
+ }
+ $('#pieces').append(item);
+ btn.onclick=async()=>{
+  interacting=true;btn.disabled=true;
+  try{
+   const [type,len,parts]=card.file,bufs=[];let received=0;
+   out.textContent='正在载入原片…';
+   for(let i=0;i<parts.length;i+=3){
+    const batch=await Promise.all(parts.slice(i,i+3).map(async([n,start,len])=>(await videoBytes(n)).slice(start,start+len)));
+    for(const part of batch){bufs.push(part);received+=part.length}
+    out.textContent='载入原片 '+Math.round(received*100/len)+'%';
+   }
+   if(received!==len)throw Error();
+   const v=make('video');v.controls=true;v.playsInline=true;v.muted=true;v.poster=pic.src;
+   v.src=URL.createObjectURL(new Blob(bufs,{type}));
+   v.onplay=()=>quick.querySelectorAll('video').forEach(x=>{if(v!==x)x.pause()});
+   btn.replaceWith(v);out.textContent='';if(!quick.hidden)v.play().catch(()=>{})
+  }catch{out.textContent='视频连接暂时中断，点封面重试。';btn.disabled=false}
+ };
+}
+const compact=()=>{if(!done){quick.hidden=false;$('main').hidden=true;document.body.className=''}};
+const slow=()=>{compact();info.textContent='精选案例 · 点封面看实机';};
+setTimeout(compact,1100);
+for(const ev of ['pointerdown','wheel','keydown','touchstart'])quick.addEventListener(ev,()=>interacting=true,{passive:true});
+const showFull=()=>{
+ quick.querySelectorAll('video').forEach(v=>v.pause());quick.hidden=true;$('main').hidden=true;site.hidden=false;done=true;
+};
+full.onclick=showFull;
+const handoff=()=>{if(interacting&&!quick.hidden){full.hidden=false;info.textContent='完整版已就绪，可进入游戏试玩。';site.contentDocument?.querySelectorAll('video').forEach(v=>v.pause())}else showFull()};
+if(!navigator.serviceWorker||!window.DecompressionStream)return slow();
+fallback=slow;
  const sw=navigator.serviceWorker;
  await sw.register('./sw.js');
  const reg=await sw.ready;
  const send=()=>new Promise(resolve=>{
   const ch=new MessageChannel();const timer=setTimeout(()=>resolve('error'),45000);
   ch.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data)};
-  reg.active.postMessage({id,key},[ch.port2]);
+  reg.active.postMessage({id,key,manifest},[ch.port2]);
  });
  sw.onmessage=e=>{if(e.data?.restore===id)send()};
  const status=await send();
@@ -29,8 +88,8 @@ try{
   clearInterval(ready);
   if(shown)return;
   shown=true;
-  if(!site.contentDocument?.querySelector('.hero, #games'))return fail('暂时无法加载作品，请重试。');
-  site.hidden=false;
+  if(!site.contentDocument?.querySelector('.hero, #games'))return slow();
+  handoff();
   document.body.className='';
   if(target==='#games')site.contentDocument.querySelector('#games').scrollIntoView({behavior:'instant'});
  };
@@ -54,5 +113,5 @@ try{
   if(document.fullscreenElement)document.exitFullscreen();
   pane.hidden=true;game.contentWindow.location.replace('about:blank');site.hidden=false;site.focus();
  };
-}catch{fail('连接未完成，请检查网络后重试。')}
+}catch{if(fallback)fallback();else fail('浏览器未能读取邀请，请在系统浏览器中重新打开。')}
 })();

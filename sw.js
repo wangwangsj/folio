@@ -52,7 +52,7 @@ self.onmessage=e=>{
  const {key,id}=e.data, port=e.ports[0];
  e.waitUntil((async()=>{
   try{
-   const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,await download('index.bin')))));
+   const files=JSON.parse(new TextDecoder().decode(await inflate(await decrypt(key,e.data.manifest?.buffer||await download('index.bin')))));
    sessions.set(id,{files,key,owner:e.source.id});
    pending.get(id)?.();port?.postMessage('ok');
    for(const [sid,s] of sessions)if(!await clients.get(s.owner))sessions.delete(sid);
