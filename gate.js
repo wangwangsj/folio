@@ -44,6 +44,93 @@ for(const card of cards){
   interacting=true;btn.disabled=true;
   try{
    const [type,len,parts]=card.file,bufs=[];let received=0;
+   if(card.stream){
+    const meta=card.stream,bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+    const v=make('video'),choose=make('select');
+    choose.setAttribute('aria-label','选择实机章节');
+    choose.style.cssText='color:#eee;background:#242424;padding:8px;max-width:100%;margin-top:8px';
+    meta.clips.forEach(([name],i)=>choose.add(new Option((i+1)+' · '+name,i)));
+    v.controls=true;v.playsInline=true;v.muted=true;v.poster=pic.src;
+    v.onplay=()=>quick.querySelectorAll('video').forEach(x=>{if(v!==x)x.pause()});
+    btn.replaceWith(v);v.after(choose);
+    const cache=new Map();
+    const slice=async(a,len)=>{
+     let pos=0;const chunks=[];
+     for(const [n,start,l] of parts){
+      if(pos<a+len&&pos+l>a){
+       if(!cache.has(n))cache.set(n,videoBytes(n).catch(e=>{cache.delete(n);throw e}));
+       const block=await cache.get(n);
+       chunks.push(block.subarray(start+Math.max(0,a-pos),start+Math.min(l,a+len-pos)));
+       if(cache.size>6)cache.delete(cache.keys().next().value);
+      }
+      pos+=l;if(pos>=a+len)break;
+     }
+     return chunks
+    };
+    let native=false,epoch=0;
+    const clip=async i=>{
+     const token=++epoch;
+     native=true;v.onseeking=v.ontimeupdate=v.onplaying=v.onerror=null;
+     v.pause();choose.value=i;choose.onchange=()=>clip(+choose.value);
+     v.onended=()=>{if(i+1<meta.clips.length)clip(i+1)};
+     const [name,a,l,pre,post]=meta.clips[i];
+     out.textContent='加载 '+name+'…';
+     try{
+      const chunks=await slice(a,l);if(token!==epoch)return;
+      URL.revokeObjectURL(v.src);
+      v.src=URL.createObjectURL(new Blob([bytes(pre),...chunks,bytes(post)],{type}));
+      out.textContent='';if(!quick.hidden)v.play().catch(()=>{});
+     }catch{if(token===epoch){choose.selectedIndex=-1;out.textContent='请重新选择章节重试。'}}
+    };
+    const codec='video/mp4; codecs="avc1.640028"';
+    if(!window.MediaSource?.isTypeSupported(codec))return clip(0);
+    const ms=new MediaSource(),rows=meta.fragments;
+    v.onerror=()=>clip(+choose.value);
+    v.src=URL.createObjectURL(ms);
+    ms.addEventListener('sourceopen',async()=>{
+     if(native)return;
+     try{
+      const sb=ms.addSourceBuffer(codec);
+      const update=fn=>new Promise((res,rej)=>{
+       sb.onupdateend=res;sb.onerror=rej;fn();
+      });
+      await update(()=>sb.appendBuffer(bytes(meta.init)));
+      ms.duration=meta.duration;
+      let busy=false;
+      const pump=async()=>{
+       if(native||busy||quick.hidden)return;
+       busy=true;
+       try{
+        const t=v.currentTime;
+        choose.value=meta.starts.findLastIndex(s=>s<=t+.005);
+        const next=rows.findLastIndex(r=>r[0]<=t+.005);
+        for(let i=Math.max(next,0);i<rows.length&&rows[i][0]<=t+3.5;i++){
+         const [s,a,l,h]=rows[i];
+         let stored=false;
+         for(let j=0;j<sb.buffered.length;j++)if(sb.buffered.start(j)<=s+.10&&sb.buffered.end(j)>s+.10)stored=true;
+         if(stored)continue;
+         if(t>7)await update(()=>sb.remove(0,t-6));
+         if(t+9<meta.duration)await update(()=>sb.remove(t+8,meta.duration));
+         const chunks=await slice(a,l);
+         if(native)return;
+         const data=await new Blob([bytes(h),...chunks]).arrayBuffer();
+         await update(()=>sb.appendBuffer(data));
+         out.textContent='';
+         if(i===0&&t===0&&!quick.hidden)v.play().catch(()=>{});
+         if(Math.abs(t-v.currentTime)>2)break;
+        }
+       }catch{if(!native)clip(+choose.value)}
+       finally{busy=false}
+      };
+      choose.onchange=()=>{v.currentTime=meta.starts[+choose.value];v.play().catch(()=>{});pump()};
+      v.ontimeupdate=v.onseeking=v.onplaying=pump;
+      await pump();
+      if(!native&&!quick.hidden)v.play().catch(()=>{});
+     }catch{if(!native)clip(+choose.value)}
+    },{once:true});
+    const timer=setInterval(()=>{if(native||!v.isConnected)return clearInterval(timer);if(!v.paused||v.seeking)v.ontimeupdate?.()},350);
+    return
+   }
    out.textContent='正在载入原片…';
    for(let i=0;i<parts.length;i+=3){
     const batch=await Promise.all(parts.slice(i,i+3).map(async([n,start,len])=>(await videoBytes(n)).slice(start,start+len)));
