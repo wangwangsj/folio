@@ -136,7 +136,7 @@ self.onmessage=e=>{
     cache.set(boot,await unpack(key,e.data.shell.buffer));
    }
    sessions.set(id,{files,key,owner:e.source.id,id,allowIdle:e.data.warm===true});
-   const preview=files['site/media/ink-hero-web.mp4']?.[2];
+   const preview=(files['site/abr/ink-hero-web/540/0.m4s']||files['site/media/ink-hero-web.mp4'])?.[2];
    if(preview&&e.data.warm!==false){
     for(const [n] of preview.slice(0,3))chunk(key,n,'hero').catch(()=>{});
    }
@@ -232,7 +232,7 @@ async function serve(req){
  }
  // Pause poster/preview transfers while a film chosen in a case is downloading.
  const detail=name.endsWith('.mp4')&&!/\/(ink-hero-web|show-zombie|show-rhythm)\.mp4$/.test(name);
- const kind=!detail&&name.startsWith('site/')&&name.endsWith('.mp4')?'hero':name==='site/media/ink-hero-web.webp'?null:/^site\/media\/(show-zombie|show-rhythm)\.webp$/.test(name)?'cover':name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
+ const kind=name.startsWith('site/abr/')?'hero':!detail&&name.startsWith('site/')&&name.endsWith('.mp4')?'hero':name==='site/media/ink-hero-web.webp'?null:/^site\/media\/(show-zombie|show-rhythm)\.webp$/.test(name)?'cover':name.startsWith('play/')?'game':detail?'detail':/\.(webp|jpg|png|mp4)$/i.test(name)?'gallery':null;
  const opening=name==='site/media/ink-hero-web.mp4';
  if(!opening&&(kind==='hero'||kind==='game'||kind==='detail'))session.busy=true;
  let i=0,ended=false;
@@ -245,6 +245,12 @@ async function serve(req){
    }
    const [n,s,t]=todo[i++];
    const fetching=chunk(session.key,n,kind);
+   // Pair small sequential fragments so round-trip latency is not paid for every second.
+   const seg=/^(site\/abr\/[^/]+\/\d+\/)(\d+)\.m4s$/.exec(name);
+   if(seg&&Number(seg[2])%2===0&&!self.navigator?.connection?.saveData){
+    const adjacent=session.files[seg[1]+(Number(seg[2])+1)+'.m4s'];
+    if(adjacent)chunk(session.key,adjacent[2][0][0],'hero').catch(()=>{})
+   }
    if(kind==='hero'&&i+1<todo.length&&!self.navigator?.connection?.saveData)
     chunk(session.key,todo[i+1][0],kind).catch(()=>{});
    if(i<todo.length)chunk(session.key,todo[i][0],kind).catch(()=>{});
@@ -281,14 +287,14 @@ function keep(n,data){
  if(!self.caches||data.byteLength>2200000)return;
  writes=writes.then(async()=>{
   const store=await saved(),url=root+'p/'+n;
-  // Roughly 100-200 MB at most; clear oldest non-opening blocks first.
+  // Limit the fragment count; clear oldest non-opening blocks first.
   const keys=await store.keys();
-  if(keys.length>=100){
+  if(keys.length>=240||keys.length>=96&&data.byteLength>900000){
    const pinned=new Set();
    for(const s of sessions.values()){
-    for(const [part] of s.files['site/media/ink-hero-web.mp4']?.[2]||[])pinned.add(root+'p/'+part)
+    for(const [k,r] of Object.entries(s.files))if(k.startsWith('site/abr/ink-hero-web/'))pinned.add(root+'p/'+r[2][0][0])
    }
-   for(const req of keys.filter(r=>!pinned.has(r.url)).slice(0,Math.max(8,keys.length-99)))await store.delete(req)
+   for(const req of keys.filter(r=>!pinned.has(r.url)).slice(0,Math.max(8,keys.length-239)))await store.delete(req)
   }
   await store.put(url,new Response(data,{headers:{'Content-Type':'application/octet-stream'}}))
  }).catch(()=>{});
