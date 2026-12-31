@@ -20,11 +20,11 @@ catch{return fail('邀请链接无效，请重新点击简历中的作品链接�
 const make=(tag,text)=>{let el=document.createElement(tag);if(text)el.textContent=text;return el};
 const videoBytes=async n=>{
  const urls=[new URL('p/'+n,location.href).href];
- if(location.hostname==='wangwangsj.github.io')urls.push('https://raw.githubusercontent.com/wangwangsj/folio/main/p/'+n);
+ if(location.hostname==='wangwangsj.github.io')urls.push('https://gcore.jsdelivr.net/gh/wangwangsj/folio@main/p/'+n,'https://raw.githubusercontent.com/wangwangsj/folio/main/p/'+n);
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
  try{
  const buf=await Promise.any(urls.map(async(url,i)=>{
-  if(i)await new Promise(r=>setTimeout(r,1750));
+  if(i)await new Promise(r=>setTimeout(r,1450*i));
   const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'force-cache',signal:ctrl.signal});
   if(!r.ok)throw Error();
   return unseal(new Uint8Array(await r.arrayBuffer()))
@@ -176,6 +176,19 @@ fallback=slow;
   if(shown)return;
   shown=true;
   if(!site.contentDocument?.querySelector('.hero, #games'))return slow();
+  // Reuse authenticated card art until the original full-size posters arrive.
+  const doc=site.contentDocument;
+  const posters=['show-ink','inn-door','inmo-live','4','7','show-zombie','show-rhythm','v28'];
+  for(const el of doc.querySelectorAll('img[src],video[poster]')){
+   const src=el.getAttribute('poster')||el.getAttribute('src');
+   const index=posters.findIndex(name=>src==='media/'+name+'.webp');
+   const art=cards[index]?.picture;
+   if(!art||el.complete||!/^[-+/a-zA-Z0-9_=]+$/.test(art))continue;
+   el.style.backgroundImage='url("data:image/webp;base64,'+art+'")';
+   el.style.backgroundSize='cover';el.style.backgroundPosition='center';
+   const clean=()=>{el.style.backgroundImage='';el.style.backgroundSize='';el.style.backgroundPosition=''};
+   el.addEventListener(el.tagName==='IMG'?'load':'playing',clean,{once:true});
+  }
   handoff();
   document.body.className='';
   if(target==='#games')site.contentDocument.querySelector('#games').scrollIntoView({behavior:'instant'});
